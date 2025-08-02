@@ -1,0 +1,90 @@
+#include <WiFi.h>
+#include <HTTPClient.h>
+
+#define PIN_WET  19   // Input pin for "wet" waste
+#define PIN_METAL  18 // Input pin for "metal" waste
+#define PIN_OTHERS  5 // Input pin for "others" waste
+
+String URL = "http://192.168.191.64/waste_IOT_project/calculation.php";
+
+const char* ssid = "Syeed's Galaxy F22";
+const char* password = "123456789";
+
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(PIN_WET, INPUT_PULLUP);    // Use internal pull-up resistor
+  pinMode(PIN_METAL, INPUT_PULLUP);  // Use internal pull-up resistor
+  pinMode(PIN_OTHERS, INPUT_PULLUP); // Use internal pull-up resistor
+
+  connectWiFi();
+}
+
+void loop() {
+  if (WiFi.status() != WL_CONNECTED) {
+    connectWiFi();
+  }
+
+  String wasteType = "";
+
+  // Since we are using INPUT_PULLUP, LOW means the button is pressed (waste detected)
+  if (digitalRead(PIN_WET) == LOW) {
+    wasteType = "wet";
+    sendData(wasteType);
+  } 
+  else if (digitalRead(PIN_METAL) == LOW) {
+    wasteType = "metal";
+    sendData(wasteType);
+  } 
+  else if (digitalRead(PIN_OTHERS) == LOW) {
+    wasteType = "others";
+    sendData(wasteType);
+  }
+
+  delay(5000); // Wait 5 seconds before checking again
+}
+
+void sendData(String wasteType) {
+  String postData = "waste_type=" + wasteType + "&user_name=Niloy";
+
+  HTTPClient http;
+  http.begin(URL);
+  http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+
+  int httpCode = http.POST(postData);
+  String payload = "";
+
+  if (httpCode > 0) {
+    if (httpCode == HTTP_CODE_OK) {
+      payload = http.getString();
+      Serial.println("Server Response: " + payload);
+    } else {
+      Serial.printf("[HTTP] POST... code: %d\n", httpCode);
+    }
+  } else {
+    Serial.printf("[HTTP] POST... failed, error: %s\n", http.errorToString(httpCode).c_str());
+  }
+
+  http.end(); // Close connection
+
+  Serial.print("Data Sent: "); Serial.println(postData);
+  Serial.print("HTTP Code: "); Serial.println(httpCode);
+  Serial.println("--------------------------------------------------");
+}
+
+void connectWiFi() {
+  WiFi.mode(WIFI_OFF);
+  delay(1000);
+  WiFi.mode(WIFI_STA);
+
+  WiFi.begin(ssid, password);
+  Serial.println("Connecting to WiFi");
+
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  Serial.print("Connected to: "); Serial.println(ssid);
+  Serial.print("IP Address: "); Serial.println(WiFi.localIP());
+}
