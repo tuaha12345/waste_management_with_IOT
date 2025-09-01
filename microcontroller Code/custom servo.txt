@@ -1,0 +1,127 @@
+#include <Servo.h>
+
+#define ENA 2             // Enable pin
+#define pwmPin1 5         // Motor RIGHT (forward)
+#define pwmPin2 6         // Motor LEFT (reverse)
+#define encoder1 A0       // Rightmost encoder
+#define encoder2 A2       // Middle encoder
+#define encoder3 A4       // Leftmost encoder
+#define pwmInputPin 4     // PWM input pin
+
+bool toggleMoveRight = true;
+bool toggleMoveLeft = true;
+
+float offset = 0;
+
+void setup() {
+  pinMode(ENA, OUTPUT);
+  pinMode(pwmInputPin, INPUT); 
+  pinMode(pwmPin1, OUTPUT);
+  pinMode(pwmPin2, OUTPUT);
+  Serial.begin(115200);
+
+  digitalWrite(pwmPin1, LOW);
+  digitalWrite(pwmPin2, LOW);
+}
+
+void loop() {
+  long duration = pulseIn(pwmInputPin, HIGH); 
+  int pwmVal = map(duration, 500, 2500, 0, 180); 
+  pwmVal = constrain(pwmVal, 0, 180); 
+
+  moveTo(pwmVal);
+
+  Serial.print("PWM Input Value: ");
+  Serial.println(pwmVal);
+
+  Serial.print("Encoder1 Position: ");
+  Serial.println(getPos(encoder1));
+
+  Serial.print("Encoder2 Position: ");
+  Serial.println(getPos(encoder2));
+
+  Serial.print("Encoder3 Position: ");
+  Serial.println(getPos(encoder3));
+
+  delay(200);
+}
+
+void moveTo(int pwmVal) {
+  float pos1 = getPos(encoder1); // Right
+  float pos2 = getPos(encoder2); // Middle
+  float pos3 = getPos(encoder3); // Left
+
+  if (pwmVal >= 160) {
+    // Target: Rightmost position
+    if (pos1 >= 10 && pos1 <= 180) {
+      stopMotor();
+    } else {
+      moveRight();
+    }
+  }
+
+  else if (pwmVal >= 80 && pwmVal <= 100) {
+    // Target: Middle position
+    if (pos2 >= 10 && pos2 <= 320) {
+      stopMotor();
+      toggleMoveLeft = false;
+      toggleMoveRight = false;
+    }
+    else if (toggleMoveRight) {
+      moveRight();
+      if (pos1 > 10) {
+        toggleMoveLeft = true;
+        toggleMoveRight = false;
+      }
+    }
+    else if (toggleMoveLeft) {
+      moveLeft();
+      if (pos3 > 10) {
+        toggleMoveRight = true;
+        toggleMoveLeft = false;
+      }
+    }
+    else{
+      toggleMoveRight = true;
+      toggleMoveLeft = true;
+    }
+  }
+
+  else if (pwmVal <= 20) {
+    // Target: Leftmost position
+    if (pos3 >= 10) {
+      stopMotor();
+    } else {
+      moveLeft();
+    }
+  }
+
+  else {
+    // Outside control range: stop motor
+    stopMotor();
+  }
+}
+
+void moveRight() {
+  digitalWrite(pwmPin1, HIGH);
+  digitalWrite(pwmPin2, LOW);
+}
+
+void moveLeft() {
+  digitalWrite(pwmPin1, LOW);
+  digitalWrite(pwmPin2, HIGH);
+}
+
+void stopMotor() {
+  digitalWrite(pwmPin1, LOW);
+  digitalWrite(pwmPin2, LOW);
+}
+
+float getPos(int encoder) {
+  float pos = map(analogRead(encoder), 0, 1023, 0, 359) + offset;
+
+  if (pos < 0) pos += 360;
+  if (pos >= 360) pos -= 360;
+
+  return pos;
+}

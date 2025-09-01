@@ -1,0 +1,268 @@
+#include "U8glib.h" // for display
+U8GLIB_SSD1306_128X64 u8g(U8G_I2C_OPT_NONE|U8G_I2C_OPT_DEV_0);//for display
+#include <Servo.h>
+#include <math.h>
+
+// Pin definitions
+#define irSensor1 A0
+#define irSensor2 A1
+#define rainSensor 8 // Digital pin
+#define metalSensor1 7
+#define metalSensor2 6
+#define relayModule 5
+#define metal_bin 4
+#define wet_bin 3
+#define others_bin 2
+#define yellowLED 10
+
+int count=0;
+
+Servo servo1;
+Servo servo2;
+Servo custom_servo;
+
+void setup() {
+  
+    u8g.firstPage();  
+    do {
+        u8g.setFont(u8g_font_unifont);
+    u8g.setPrintPos(10, 10); 
+    u8g.print("Welcome to");
+    u8g.setPrintPos(30, 30); 
+    u8g.print("Our Waste");
+    u8g.setPrintPos(20, 43); 
+    u8g.print("Management");
+      u8g.setPrintPos(35, 57); 
+    u8g.print("Project");
+    } while( u8g.nextPage() );
+
+    delay(2500);
+
+        u8g.firstPage();  
+    do {
+        u8g.setFont(u8g_font_unifont);
+    u8g.setPrintPos(10, 10); 
+    u8g.print("Jagannath ");
+    u8g.setPrintPos(30, 30); 
+    u8g.print("University");
+    } while( u8g.nextPage() );
+
+    delay(2500);
+
+
+  Serial.begin(9600);
+
+  pinMode(metalSensor1, INPUT);
+  pinMode(metalSensor2, INPUT);
+  pinMode(rainSensor, INPUT);
+
+  pinMode(wet_bin, INPUT);
+  pinMode(metal_bin, INPUT);
+  pinMode(others_bin, INPUT);
+  pinMode(yellowLED, OUTPUT);
+  pinMode(relayModule, OUTPUT);
+  
+  custom_servo.attach(9);
+  servo1.attach(12);
+  servo2.attach(13);
+}
+
+void loop() {
+  custom_servo.write(90);
+  
+  // Read IR sensors
+  float volts1 = analogRead(irSensor1)*0.0048828125;  // value from sensor * (5/1024)
+  int distance1 = 13*pow(volts1, -1); // worked out from datasheet graph
+  float volts2 = analogRead(irSensor2)*0.0048828125;  // value from sensor * (5/1024)
+  int distance2 = 13*pow(volts2, -1); // worked out from datasheet graph
+  delay(500); // slow down serial port 
+  Serial.println(distance1);
+  Serial.println(distance2);
+  
+  // Check if any bin is full first
+  if(binStatus() == true) {
+    // If bin is full, binStatus() function handles display and returns
+    return; // Exit loop iteration
+  }
+
+  else{
+
+                //---------------------------------
+            u8g.firstPage();  
+            do {      
+            u8g.setFont(u8g_font_unifont);
+              u8g.setPrintPos(30, 20); 
+              u8g.print("Hi,Please");
+                u8g.setPrintPos(15, 40); 
+              u8g.print("Use Me!!!");
+              } while( u8g.nextPage() );
+              delay(1500);
+            //-------------------------------------
+
+      // Check for object detection
+      if ((distance1 <= 10) || (distance2 <= 10)) {
+        digitalWrite(relayModule, LOW);
+        Serial.print(distance1); Serial.print("----");
+        Serial.println(distance2);
+        count = count + 1;
+        Serial.print("count: ");
+        Serial.println(count);
+        
+        if(count > 7) {
+          bool isMetal = digitalRead(metalSensor1) == HIGH || digitalRead(metalSensor2) == HIGH;
+          
+          if (isMetal) {
+            Serial.println("metal detected");
+            //---------------------------------
+            u8g.firstPage();  
+            do {      
+            u8g.setFont(u8g_font_unifont);
+              u8g.setPrintPos(30, 20); 
+              u8g.print("Metal");
+                u8g.setPrintPos(15, 40); 
+              u8g.print("Detected!!!");
+              } while( u8g.nextPage() );
+              delay(1500);
+            //-------------------------------------
+            custom_servo.write(90);
+            delay(100); // Added consistent delay
+            openServos();
+            delay(3000);
+            closeServos();
+            count = 0;
+          } else {
+            bool isWet = digitalRead(rainSensor) == LOW; // LOW = wet
+            if (isWet) {
+              Serial.println("wet detected");
+              //---------------------------------
+              u8g.firstPage();  
+              do {      
+              u8g.setFont(u8g_font_unifont);
+                u8g.setPrintPos(30, 20); 
+                u8g.print("WET");
+                  u8g.setPrintPos(15, 40); 
+                u8g.print("Detected!!!");
+                } while( u8g.nextPage() );
+                delay(1500);
+              //-------------------------------------
+              custom_servo.write(180);
+              delay(15000);
+              openServos();
+              delay(3000);
+              closeServos();
+              count = 0;
+            } else {
+              Serial.println("others detected");
+              //---------------------------------
+              u8g.firstPage();  
+              do {      
+              u8g.setFont(u8g_font_unifont);
+                u8g.setPrintPos(30, 20); 
+                u8g.print("Others");
+                  u8g.setPrintPos(15, 40); 
+                u8g.print("Detected!!!");
+                } while( u8g.nextPage() );
+                delay(1500);
+              //-------------------------------------
+              custom_servo.write(0);
+              delay(15000);
+              openServos();
+              delay(3000);
+              closeServos();
+              count = 0;
+            }
+          }
+          
+          // Show thank you message for all waste types
+          //---------------------------------
+          u8g.firstPage();  
+          do {      
+          u8g.setFont(u8g_font_unifont);
+          u8g.setPrintPos(30, 20); 
+          u8g.print("Thank You");
+          u8g.setPrintPos(15, 40); 
+          u8g.print("For Using Me!!!");
+          } while( u8g.nextPage() );
+          delay(1500);
+        //-------------------------------------          
+        delay(1000); // Cooldown
+        }
+      } else { 
+        // No object detected
+        custom_servo.write(90);
+        Serial.println("nothing detected");
+        digitalWrite(relayModule, HIGH);
+        count = 0;
+      }
+
+  }
+
+
+}
+
+void openServos() {
+  servo1.write(170);
+  servo2.write(150);
+}
+
+void closeServos() {
+  servo1.write(100);
+  servo2.write(95);
+}
+
+bool binStatus() { // Changed from void to bool
+  // read the input pin:
+  int wet_bin_status = digitalRead(wet_bin);
+  int metal_bin_status = digitalRead(metal_bin);
+  int others_bin_status = digitalRead(others_bin);
+
+  if(wet_bin_status == HIGH) {
+    Serial.println("Wet waste bin is full");
+    //---------------------------------
+    u8g.firstPage();  
+    do {      
+    u8g.setFont(u8g_font_unifont);
+    u8g.setPrintPos(15, 20); 
+    u8g.print("!!!Wet waste");
+    u8g.setPrintPos(15, 40); 
+    u8g.print("bin is full!!!");
+    } while( u8g.nextPage() );
+    delay(1500);
+   //------------------------------------- 
+   return true;
+  }
+  
+  if(others_bin_status == HIGH) {
+    Serial.println("Others waste bin is full");
+    //---------------------------------
+    u8g.firstPage();  
+    do {      
+    u8g.setFont(u8g_font_unifont);
+    u8g.setPrintPos(7, 20); 
+    u8g.print("!!!Others waste");
+    u8g.setPrintPos(15, 40); 
+    u8g.print("bin is full!!!");
+    } while( u8g.nextPage() );
+    delay(1500);
+   //------------------------------------- 
+   return true;
+  }
+  
+  if(metal_bin_status == HIGH) {
+    Serial.println("Metal waste bin is full");
+    //---------------------------------
+    u8g.firstPage();  
+    do {      
+    u8g.setFont(u8g_font_unifont);
+    u8g.setPrintPos(15, 20); 
+    u8g.print("!!!Metal waste");
+    u8g.setPrintPos(15, 40); 
+    u8g.print("bin is full!!!");
+    } while( u8g.nextPage() );
+    delay(1500);
+   //------------------------------------- 
+   return true;
+  }
+
+  return false; // No bins are full
+}

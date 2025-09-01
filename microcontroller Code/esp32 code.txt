@@ -1,0 +1,310 @@
+#include <WiFi.h>
+#include <HTTPClient.h>
+
+// Pin definitions
+#define LED1_PIN 2     // Metal LED
+#define LED2_PIN 12    // Wet LED  
+#define LED3_PIN 13    // Others LED
+#define LID_PIN_CLOSE 5
+#define LID_PIN_OPEN 4
+
+// URLs
+String WASTE_URL = "http://192.168.183.20/waste_IOT_project/calculation.php";
+String LID_URL = "http://192.168.183.20/waste_IOT_project/lid_control.php";  
+String STATUS_URL = "http://192.168.183.20/waste_IOT_project/waste_status.php";
+
+// WiFi credentials
+const char* ssid = "Syeed's Galaxy F22";
+const char* password = "123456789";
+
+// Status variables
+bool metalFull = false;
+bool wetFull = false;
+bool othersFull = false;
+bool anyBinFull = false;
+String currentLidStatus = "close";
+
+// Timing
+unsigned long lastCheck = 0;
+unsigned long lastLidCheck = 0;
+
+void setup() {
+  Serial.begin(9600);
+  
+  // Setup pins
+  pinMode(LED1_PIN, OUTPUT);
+  pinMode(LED2_PIN, OUTPUT);
+  pinMode(LED3_PIN, OUTPUT);
+  pinMode(LID_PIN_OPEN, OUTPUT);
+  pinMode(LID_PIN_CLOSE, OUTPUT);
+  
+  // Initial state - all LEDs off, lid closed
+  digitalWrite(LED1_PIN, LOW);
+  digitalWrite(LED2_PIN, LOW);
+  digitalWrite(LED3_PIN, LOW);
+  digitalWrite(LID_PIN_OPEN, LOW);
+  digitalWrite(LID_PIN_CLOSE, HIGH);
+  
+  connectWiFi();
+  
+  Serial.println("===============================");
+  Serial.println("ESP32 Waste Management Ready!");
+  Serial.println("===============================");
+  Serial.println("Expected Arduino Commands:");
+  Serial.println("- 'Wet waste bin is full'");
+  Serial.println("- 'Metal waste bin is full'");
+  Serial.println("- 'Others waste bin is full'");
+  Serial.println("- 'metal detected'");
+  Serial.println("- 'wet detected'");
+  Serial.println("- 'others detected'");
+  Serial.println("- 'nothing detected'");
+  Serial.println("===============================");
+  Serial.println("Manual Commands:");
+  Serial.println("- 'reset bins'");
+  Serial.println("- 'lid open'");
+  Serial.println("- 'lid close'");
+  Serial.println("===============================");
+}
+
+void loop() {
+  // Check WiFi
+  if (WiFi.status() != WL_CONNECTED) {
+    connectWiFi();
+  }
+  
+  // Check bin status every 5 seconds
+  if (millis() - lastCheck > 5000) {
+    checkBinStatus();
+    lastCheck = millis();
+  }
+  
+  // Check lid status every 3 seconds (only if bins are not full)
+  if (millis() - lastLidCheck > 3000) {
+    if (!anyBinFull) {
+      checkLidStatus();
+    } else {
+      // Force lid closed if any bin is full
+      if (currentLidStatus != "close") {
+        digitalWrite(LID_PIN_OPEN, LOW);
+        digitalWrite(LID_PIN_CLOSE, HIGH);
+        currentLidStatus = "close";
+        Serial.println("FORCED LID CLOSE - Bin is full!");
+      }
+    }
+    lastLidCheck = millis();
+  }
+  
+  // Process Arduino commands
+  if (Serial.available()) {
+    String command = Serial.readStringUntil('\n');
+    command.trim();
+    
+    Serial.println("Received: " + command);
+    
+    // Convert to lowercase for comparison
+    String lowerCommand = command;
+    lowerCommand.toLowerCase();
+    
+    processCommand(lowerCommand);
+  }
+  
+  delay(100);
+}
+
+void processCommand(String command) {
+  
+  // Handle exact bin full messages from Arduino
+  if (command == "wet waste bin is full") {
+    updateBinStatus("wet", "full");
+    Serial.println("Wet bin marked FULL");
+    return;
+  }
+  else if (command == "metal waste bin is full") {
+    updateBinStatus("metal", "full");
+    Serial.println("Metal bin marked FULL");
+    return;
+  }
+  else if (command == "others waste bin is full") {
+    updateBinStatus("others", "full");
+    Serial.println("Others bin marked FULL");
+    return;
+  }
+  
+  // If bins are full, block waste processing
+  if (anyBinFull) {
+    Serial.println("WARNING: Bins full - cannot process waste!");
+    digitalWrite(LID_PIN_OPEN, LOW);
+    digitalWrite(LID_PIN_CLOSE, HIGH);
+    return;
+  }
+  
+  // Process waste detection
+  if (command == "metal detected" && !metalFull) {
+    digitalWrite(LED1_PIN, HIGH);
+    digitalWrite(LED2_PIN, LOW);
+    digitalWrite(LED3_PIN, LOW);
+    sendWasteData("metal");
+    Serial.println("Metal detected - LED1 ON");
+  }
+  else if (command == "wet detected" && !wetFull) {
+    digitalWrite(LED1_PIN, LOW);
+    digitalWrite(LED2_PIN, HIGH);
+    digitalWrite(LED3_PIN, LOW);
+    sendWasteData("wet");
+    Serial.println("Wet detected - LED2 ON");
+  }
+  else if (command == "others detected" && !othersFull) {
+    digitalWrite(LED1_PIN, LOW);
+    digitalWrite(LED2_PIN, LOW);
+    digitalWrite(LED3_PIN, HIGH);
+    sendWasteData("others");
+    Serial.println("Others detected - LED3 ON");
+  }
+  else if (command == "nothing detected") {
+    digitalWrite(LED1_PIN, LOW);
+    digitalWrite(LED2_PIN, LOW);
+    digitalWrite(LED3_PIN, LOW);
+    Serial.println("Nothing detected - LEDs OFF");
+  }
+  else if (command == "lid open") {
+    if (!anyBinFull) {
+      digitalWrite(LID_PIN_OPEN, HIGH);
+      digitalWrite(LID_PIN_CLOSE, LOW);
+      currentLidStatus = "open";
+      Serial.println("Manual lid OPEN");
+    } else {
+      Serial.println("Cannot open lid - Bin is full!");
+    }
+  }
+  else if (command == "lid close") {
+    digitalWrite(LID_PIN_OPEN, LOW);
+    digitalWrite(LID_PIN_CLOSE, HIGH);
+    currentLidStatus = "close";
+    Serial.println("Manual lid CLOSE");
+  }
+  else if (command == "reset bins") {
+    // Reset all bins to available (0)
+    updateBinStatus("wet", "available");
+    updateBinStatus("metal", "available");
+    updateBinStatus("others", "available");
+    Serial.println("All bins reset to available");
+  }
+  else {
+    Serial.println("Unknown command: '" + command + "'");
+    Serial.println("Check command list above for valid commands");
+  }
+}
+
+void checkBinStatus() {
+  HTTPClient http;
+  http.begin(STATUS_URL);
+  
+  int httpCode = http.GET();
+  
+  if (httpCode == 200) {
+    String response = http.getString();
+    
+    // Simple parsing - check if bins are full
+    metalFull = (response.indexOf("\"metal_status\":\"full\"") > 0);
+    wetFull = (response.indexOf("\"wet_status\":\"full\"") > 0);
+    othersFull = (response.indexOf("\"others_status\":\"full\"") > 0);
+    anyBinFull = (response.indexOf("\"any_bin_full\":true") > 0);
+    
+    Serial.println("Status - Metal:" + String(metalFull ? "FULL" : "OK") + 
+                   " Wet:" + String(wetFull ? "FULL" : "OK") + 
+                   " Others:" + String(othersFull ? "FULL" : "OK"));
+    
+    // Force lid closed if any bin is full
+    if (anyBinFull) {
+      digitalWrite(LID_PIN_OPEN, LOW);
+      digitalWrite(LID_PIN_CLOSE, HIGH);
+    }
+  }
+  
+  http.end();
+}
+
+void checkLidStatus() {
+  if (anyBinFull) return; // Don't check if bins are full
+  
+  HTTPClient http;
+  http.begin(LID_URL);
+  
+  int httpCode = http.GET();
+  
+  if (httpCode == 200) {
+    String response = http.getString();
+    
+    // Parse lid status from response
+    if (response.indexOf("\"open\"") > 0) {
+      if (currentLidStatus != "open") {
+        currentLidStatus = "open";
+        digitalWrite(LID_PIN_OPEN, HIGH);
+        digitalWrite(LID_PIN_CLOSE, LOW);
+        Serial.println("Lid Status: OPEN");
+      }
+    } else if (response.indexOf("\"close\"") > 0) {
+      if (currentLidStatus != "close") {
+        currentLidStatus = "close";
+        digitalWrite(LID_PIN_OPEN, LOW);
+        digitalWrite(LID_PIN_CLOSE, HIGH);
+        Serial.println("Lid Status: CLOSE");
+      }
+    }
+  } else {
+    Serial.println("Failed to check lid status: " + String(httpCode));
+  }
+  
+  http.end();
+}
+
+void updateBinStatus(String binType, String status) {
+  HTTPClient http;
+  http.begin(STATUS_URL);
+  http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+  
+  String postData = "bin_type=" + binType + "&status=" + status;
+  
+  int httpCode = http.POST(postData);
+  
+  if (httpCode == 200) {
+    Serial.println("Updated " + binType + " to " + status);
+  } else {
+    Serial.println("Failed to update " + binType + ": " + String(httpCode));
+  }
+  
+  http.end();
+}
+
+void sendWasteData(String wasteType) {
+  HTTPClient http;
+  http.begin(WASTE_URL);
+  http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+  
+  String postData = "waste_type=" + wasteType + "&user_name=Niloy";
+  
+  int httpCode = http.POST(postData);
+  
+  if (httpCode == 200) {
+    String response = http.getString();
+    Serial.println("Waste data sent: " + wasteType);
+    Serial.println("Response: " + response);
+  } else {
+    Serial.println("Failed to send waste data: " + String(httpCode));
+  }
+  
+  http.end();
+}
+
+void connectWiFi() {
+  WiFi.begin(ssid, password);
+  Serial.print("Connecting to WiFi");
+  
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+  
+  Serial.println();
+  Serial.println("WiFi connected: " + WiFi.localIP().toString());
+}
